@@ -1103,12 +1103,19 @@
       attributes.forEach((location,i)=>{gl.enableVertexAttribArray(location);gl.vertexAttribPointer(location,3,gl.FLOAT,false,24,i*12);});
       gl.drawArrays(gl.TRIANGLES,0,size);
     }
-    return {staticBuffer,dynamicBuffer,uniforms,count:0,draw};
+    return {program,staticBuffer,dynamicBuffer,uniforms,count:0,draw};
   }
   let gpu;
   try { if(gl)gpu=setup(); } catch(error) { console.error(error); }
-  let real=null; // ?style=real 的寫實預覽（realistic.js）；失敗就沿用一般畫法
-  try { if(gpu&&window.RealStyle)real=window.RealStyle.create(gl); } catch(error) { console.error(error); }
+  // 寫實畫質（realistic.js）：第一次開啟時才建立；建立失敗就沿用一般畫法
+  let real=null,realOn=false;
+  const canReal=!!(gpu&&window.RealStyle&&gl.getExtension("OES_standard_derivatives"));
+  function setStyle(on){
+    if(on&&canReal&&!real){try{real=window.RealStyle.create(gl);}catch(error){console.error(error);}}
+    realOn=!!(on&&real);
+    return realOn;
+  }
+  setStyle(!!window.RealStyle?.wanted());
   let software, staticGeometry;
   if(!gpu){
     if(gl){
@@ -1203,7 +1210,8 @@
     eye=[cx-front[0]*zoom,1-front[1]*zoom,cz-front[2]*zoom];
     scale=[2.2*height/width,2.2];
     offset=home?[.01,.10]:[0,-.02];
-    if(gpu&&!real){
+    if(gpu&&!realOn){
+      gl.useProgram(gpu.program);
       gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       const far=atmo.far||[21,58];
       gl.uniform3fv(gpu.uniforms.light,atmo.light);gl.uniform3fv(gpu.uniforms.haze,hexRgb(atmo.haze));gl.uniform4f(gpu.uniforms.fog,far[0],far[1],cx,cz);
@@ -1252,12 +1260,12 @@
     if(gpu){
       gl.bindBuffer(gl.ARRAY_BUFFER,gpu.dynamicBuffer);
       gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.DYNAMIC_DRAW);
-      if(!real)gpu.draw(gpu.dynamicBuffer,vertices.length/6);
+      if(!realOn)gpu.draw(gpu.dynamicBuffer,vertices.length/6);
       else{
         const far=atmo.far||[21,58];
         real({buffers:[[gpu.staticBuffer,gpu.count],[gpu.dynamicBuffer,vertices.length/6]],width:w,height:h,eye,right,up,front,scale,offset,
           center:[cx,0,cz-4],radius:overview?44:34,light:atmo.light,haze:hexRgb(atmo.haze),fog:[far[0],far[1],cx,cz],
-          time:stillAir.matches?0:time,sea:scene==="harbor"||scene==="trade"||scene==="sea"});
+          time:stillAir.matches?0:time,sea:scene==="harbor"||scene==="trade"||scene==="sea",mode:scene==="lab"?1:scene==="nature"?2:0});
       }
     }else drawSoftware(w,h);
     vertices=[];
@@ -1338,5 +1346,5 @@
     ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";
     ctx.drawImage(tmp,0,0,canvas.width,canvas.height);
   }
-  window.World={ferry,preview,configureSea,vehiclePreview,bossPreview,render,project,walkable,spawn,configure,available:Boolean(gpu||software)};
+  window.World={setStyle,canReal,realStyle:()=>realOn,ferry,preview,configureSea,vehiclePreview,bossPreview,render,project,walkable,spawn,configure,available:Boolean(gpu||software)};
 })();

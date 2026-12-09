@@ -56,5 +56,5 @@ npm run qr -- https://你的網址   # 換網域後重新產生 QR Code
 ## 注意
 同步碼等同簡易密碼，請勿公開。KV 為最終一致性儲存，適合班級規模使用。
 
-## 寫實風格預覽
-網址加上 `?style=real` 可看有影子與材質的版本（`public/realistic.js`），一般版不受影響。
+## 寫實畫質
+頂部列的 🎨／✨ 按鈕可切換一般與寫實畫質（預設一般，會記在瀏覽器）。網址 `?style=real`、`?style=normal` 可指定。程式在 `public/realistic.js`。

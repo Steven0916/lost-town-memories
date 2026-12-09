@@ -1,7 +1,28 @@
-// 寫實風格預覽：網址加上 ?style=real 才啟用，一般版本完全不受影響。
+// 寫實畫質：按頂部列的畫質按鈕切換（預設一般版）。網址 ?style=real 或 ?style=normal 可指定。
 // 做法：先從太陽方向畫一張深度圖（影子），再用逐像素光照畫場景，材質由顏色與面向推斷、以雜訊即時產生。
 window.RealStyle = (() => {
-  if (new URLSearchParams(location.search).get("style") !== "real") return null;
+  const KEY = "town-style";
+  const wanted = () => {
+    const param = new URLSearchParams(location.search).get("style");
+    if (param === "real" || param === "normal") return param === "real";
+    try { return localStorage.getItem(KEY) === "real"; } catch { return false; }
+  };
+  const remember = (on) => { try { localStorage.setItem(KEY, on ? "real" : "normal"); } catch {} };
+  // 畫質按鈕（world.js 載入後才接線）
+  document.addEventListener("DOMContentLoaded", () => {
+    const button = document.querySelector("#style-btn");
+    if (!button || !window.World?.canReal) return;
+    const paint = () => {
+      const on = window.World.realStyle();
+      button.hidden = false;
+      button.setAttribute("aria-pressed", String(on));
+      button.title = on ? "目前是寫實畫質，點一下換回一般畫質（較省電、較順）" : "目前是一般畫質，點一下換成寫實畫質（有影子與材質）";
+      button.querySelector(".ico").textContent = on ? "✨" : "🎨";
+      button.querySelector(".lbl").textContent = on ? " 寫實畫質" : " 一般畫質";
+    };
+    button.addEventListener("click", () => { remember(window.World.setStyle(!window.World.realStyle())); paint(); });
+    paint();
+  });
 
   const SHADOW_VS = `attribute vec3 point;uniform vec3 center,lr,lu,ld;uniform float radius;
     void main(){vec3 p=point-center;gl_Position=vec4(dot(p,lr)/radius,dot(p,lu)/radius,-dot(p,ld)/60.0,1.0);}`;
@@ -17,7 +38,7 @@ window.RealStyle = (() => {
   const MAIN_FS = `#extension GL_OES_standard_derivatives : enable
     precision highp float;
     varying vec3 tint;varying vec3 world;
-    uniform vec3 front,center,lr,lu,ld,light,haze;uniform vec4 fog;uniform float radius,time,texel,sea;
+    uniform vec3 front,center,lr,lu,ld,light,haze;uniform vec4 fog;uniform float radius,time,texel,sea,mode;
     uniform sampler2D shadowMap;
     float hash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
     float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
@@ -49,7 +70,12 @@ window.RealStyle = (() => {
       vec3 c=tint;float gloss=0.0;
       bool flat_=n.y>.9;
       float greenness=c.g-max(c.r,c.b);
-      if(sea>.5&&world.y<-.36&&flat_){
+      bool ground=flat_&&world.y<.015&&world.y>-.05,road=flat_&&world.y>=.015&&world.y<.12;
+      if(mode>1.5&&road&&c.b>c.r+.15){
+        // 自然單元的河流
+        float h=waves(world.xz*2.2),spec=pow(max(h-.45,0.0)*1.9,3.0);
+        c*=.72+h*.5;c+=vec3(.9,.97,1.0)*spec*.55;
+      }else if(sea>.5&&world.y<-.36&&flat_){
         // 水面：波浪法線、天空反射與陽光閃爍
         vec2 p=world.xz;float h=waves(p),hx=waves(p+vec2(.25,0.0)),hz=waves(p+vec2(0.0,.25));
         vec3 wn=normalize(vec3((h-hx)*2.4,1.0,(h-hz)*2.4));
@@ -62,17 +88,29 @@ window.RealStyle = (() => {
         c=mix(c,haze,smoothstep(fog.x+12.0,fog.y+30.0,length(world.xz-fog.zw))*.8);
         gl_FragColor=vec4(min(c,vec3(1.0)),1.0);return;
       }
-      if(flat_&&world.y<.015&&world.y>-.05&&greenness>.02){
+      if(flat_&&world.y<-.36){
+        // 島外的地面：大範圍的淡淡雲影
+        c*=.9+fbm(world.xz*.14)*.2;
+      }else if(mode>.5&&mode<1.5&&(ground||road)&&c.b>c.r+.1){
+        // 科技站：金屬地磚與接縫
+        vec2 g=world.xz*(road?1.5:.75),f=abs(fract(g)-.5);
+        float seam=smoothstep(.45,.49,max(f.x,f.y));
+        c*=.9+hash(floor(g))*.16+(noise(world.xz*11.0)-.5)*.08;
+        c=mix(c,c*(road?.72:1.28),seam);gloss=.3;
+      }else if(ground&&greenness>.02){
         // 草地：深淺斑塊加細草紋
         float big=fbm(world.xz*.45),fine=noise(world.xz*vec2(19.0,11.0));
         c*=.74+big*.42+(fine-.5)*.3;
         c=mix(c,vec3(.55,.47,.27),smoothstep(.62,.82,fbm(world.xz*.9+31.0))*.35);
         c.g*=1.02;
-      }else if(flat_&&world.y>=.015&&world.y<.12&&c.r>c.b+.12&&c.r>.6){
+      }else if(ground&&abs(c.r-c.b)>.05){
+        // 泥土、沙地：斑塊與顆粒
+        c*=.82+fbm(world.xz*.6)*.26+(noise(world.xz*17.0)-.5)*.22;
+      }else if(road&&c.r>c.b+.08&&c.r>.6){
         // 道路：石板與石縫
         vec2 s=stones(world.xz*2.3);
         c*=.78+s.y*.3+(noise(world.xz*14.0)-.5)*.16;
-        c=mix(c*.55,c,smoothstep(.02,.13,s.x));
+        c=mix(c*.68,c,smoothstep(.02,.13,s.x));
         c=mix(vec3(dot(c,vec3(.333))),c,.82);
       }else if(greenness>.08&&world.y>.3){
         // 樹葉：一簇簇的明暗
@@ -100,7 +138,7 @@ window.RealStyle = (() => {
       // 光照：天空與地面的環境光 + 有影子的太陽光
       float sh=shadowAt(n),sun=max(dot(n,ld),0.0)*sh;
       vec3 amb=mix(vec3(.50,.45,.40),vec3(.58,.66,.78),n.y*.5+.5);
-      c*=amb*.94+vec3(1.08,.96,.78)*sun*.68;
+      c*=amb*.87+vec3(1.08,.96,.78)*sun*.6;
       if(gloss>0.0)c+=vec3(1.0,.93,.8)*pow(max(dot(reflect(-ld,n),-front),0.0),18.0)*gloss*sh;
       c*=light;
       // 對比與飽和
@@ -132,7 +170,7 @@ window.RealStyle = (() => {
       return { program, u };
     };
     const shadow = build(SHADOW_VS, SHADOW_FS, ["center", "lr", "lu", "ld", "radius"]);
-    const main = build(MAIN_VS, MAIN_FS, ["eye", "right", "up", "front", "scale", "offset", "center", "lr", "lu", "ld", "light", "haze", "fog", "radius", "time", "texel", "sea", "shadowMap"]);
+    const main = build(MAIN_VS, MAIN_FS, ["eye", "right", "up", "front", "scale", "offset", "center", "lr", "lu", "ld", "light", "haze", "fog", "radius", "time", "texel", "sea", "mode", "shadowMap"]);
 
     const size = Math.min(window.innerWidth < 700 ? 1024 : 2048, gl.getParameter(gl.MAX_TEXTURE_SIZE));
     const map = gl.createTexture();
@@ -160,12 +198,6 @@ window.RealStyle = (() => {
       gl.uniform1f(u.radius, view.radius);
     };
 
-    const badge = document.createElement("a");
-    badge.textContent = "寫實風格預覽 ・ 點此回一般版";
-    badge.href = location.pathname;
-    badge.style.cssText = "position:fixed;left:50%;bottom:44px;transform:translateX(-50%);z-index:50;padding:4px 12px;border-radius:99px;background:#102a32dd;color:#ffe9a8;font:700 12px sans-serif;text-decoration:none;white-space:nowrap";
-    document.body.append(badge);
-
     // view: { buffers:[[buffer,count]...], width, height, eye, right, up, front, scale, offset, center, radius, light, haze, fog, time, sea }
     return function render(view) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
@@ -186,10 +218,10 @@ window.RealStyle = (() => {
       for (const k of ["eye", "right", "up", "front", "light", "haze"]) gl.uniform3fv(u[k], view[k]);
       gl.uniform2fv(u.scale, view.scale); gl.uniform2fv(u.offset, view.offset);
       gl.uniform4fv(u.fog, view.fog);
-      gl.uniform1f(u.time, view.time % 600); gl.uniform1f(u.texel, 1 / size); gl.uniform1f(u.sea, view.sea ? 1 : 0);
+      gl.uniform1f(u.time, view.time % 600); gl.uniform1f(u.texel, 1 / size); gl.uniform1f(u.sea, view.sea ? 1 : 0); gl.uniform1f(u.mode, view.mode || 0);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform1i(u.shadowMap, 0);
       for (const [buffer, count] of view.buffers) draw(buffer, count);
     };
   }
-  return { create };
+  return { create, wanted };
 })();
