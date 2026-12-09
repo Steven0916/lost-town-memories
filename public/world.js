@@ -1107,6 +1107,8 @@
   }
   let gpu;
   try { if(gl)gpu=setup(); } catch(error) { console.error(error); }
+  let real=null; // ?style=real 的寫實預覽（realistic.js）；失敗就沿用一般畫法
+  try { if(gpu&&window.RealStyle)real=window.RealStyle.create(gl); } catch(error) { console.error(error); }
   let software, staticGeometry;
   if(!gpu){
     if(gl){
@@ -1201,7 +1203,7 @@
     eye=[cx-front[0]*zoom,1-front[1]*zoom,cz-front[2]*zoom];
     scale=[2.2*height/width,2.2];
     offset=home?[.01,.10]:[0,-.02];
-    if(gpu){
+    if(gpu&&!real){
       gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       const far=atmo.far||[21,58];
       gl.uniform3fv(gpu.uniforms.light,atmo.light);gl.uniform3fv(gpu.uniforms.haze,hexRgb(atmo.haze));gl.uniform4f(gpu.uniforms.fog,far[0],far[1],cx,cz);
@@ -1250,7 +1252,13 @@
     if(gpu){
       gl.bindBuffer(gl.ARRAY_BUFFER,gpu.dynamicBuffer);
       gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.DYNAMIC_DRAW);
-      gpu.draw(gpu.dynamicBuffer,vertices.length/6);
+      if(!real)gpu.draw(gpu.dynamicBuffer,vertices.length/6);
+      else{
+        const far=atmo.far||[21,58];
+        real({buffers:[[gpu.staticBuffer,gpu.count],[gpu.dynamicBuffer,vertices.length/6]],width:w,height:h,eye,right,up,front,scale,offset,
+          center:[cx,0,cz-4],radius:overview?44:34,light:atmo.light,haze:hexRgb(atmo.haze),fog:[far[0],far[1],cx,cz],
+          time:stillAir.matches?0:time,sea:scene==="harbor"||scene==="trade"||scene==="sea"});
+      }
     }else drawSoftware(w,h);
     vertices=[];
   }
